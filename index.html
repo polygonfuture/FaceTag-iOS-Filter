@@ -232,7 +232,7 @@
   <button id="start">Start</button>
   <div id="status"></div>
   <div id="perf" style="margin-top:6px;font-size:13px;color:#8c8">Detection speed: starts after Start</div>
-  <div id="caminfo" style="margin-top:6px;font-size:13px;color:#888">Version 38</div>
+  <div id="caminfo" style="margin-top:6px;font-size:13px;color:#888">Version 39</div>
 </div>
 
 <div id="clips" hidden>
@@ -6116,8 +6116,13 @@ return a / b;`,aie=`
   var recCanvas = document.createElement("canvas"), rctx = recCanvas.getContext("2d");
   // Canvas filters are the cheap way to match the grayscale look; older Safari lacks them, and
   // then a "saturation" blend over a grey fill does the desaturating (without the contrast lift).
+  // The property has to exist on the context itself: assigning an unknown property just stores
+  // it and reads back unchanged, which made Safari look like it had filters and left clips in colour.
   var recFilterOk = (function () {
-    try { rctx.filter = "grayscale(1)"; var ok = rctx.filter === "grayscale(1)"; rctx.filter = "none"; return ok; } catch (e) { return false; }
+    try {
+      if (!("filter" in CanvasRenderingContext2D.prototype)) return false;
+      rctx.filter = "grayscale(1)"; var ok = rctx.filter === "grayscale(1)"; rctx.filter = "none"; return ok;
+    } catch (e) { return false; }
   })();
   var recScale = 1, recLastFrame = 0;
   function recSize(cw, ch) {
