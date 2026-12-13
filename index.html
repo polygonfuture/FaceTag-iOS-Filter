@@ -232,7 +232,7 @@
   <button id="start">Start</button>
   <div id="status"></div>
   <div id="perf" style="margin-top:6px;font-size:13px;color:#8c8">Detection speed: starts after Start</div>
-  <div id="caminfo" style="margin-top:6px;font-size:13px;color:#888">Version 34</div>
+  <div id="caminfo" style="margin-top:6px;font-size:13px;color:#888">Version 35</div>
 </div>
 
 <div id="clips" hidden>
@@ -5818,7 +5818,7 @@ return a / b;`,aie=`
       src.buffer = buf;
       src.connect(gain);
       gain.connect(sfxCtx.destination);
-      if (recDest) gain.connect(recDest);  // so the sting ends up in the clip too
+      if (recSting) gain.connect(recSting);  // so the sting ends up in the clip too, at clip level
       src.start(0);
       sfxPlaying = { src: src, gain: gain };
       src.onended = function () { if (sfxPlaying && sfxPlaying.src === src) sfxPlaying = null; };
@@ -5937,7 +5937,12 @@ return a / b;`,aie=`
   }
 
   // -- microphone, mixed with the alert sounds --
-  var micStream = null, micPromise = null, micPending = false, recDest = null, micNode = null;
+  var micStream = null, micPromise = null, micPending = false, recDest = null, recSting = null, micNode = null;
+  // Levels inside the clip. The mic runs with automatic gain off (see ensureMic), so the room
+  // comes in quiet next to the normalised alert sounds; it is lifted about 10 dB, through a
+  // limiter so a shout or a nearby laugh does not clip, and the sting is fed in a little below
+  // the level it plays from the speaker. Tune these two on the device.
+  var MIC_REC_GAIN = 3.2, STING_REC_GAIN = 0.6;
   function micTrack() { return micStream ? (micStream.getAudioTracks()[0] || null) : null; }
   function micAlive() { var t = micTrack(); return !!t && t.readyState === "live"; }
   // iOS ends the microphone track when the screen locks or the app goes to the background, and
@@ -5974,8 +5979,18 @@ return a / b;`,aie=`
       resumeSfx();
       if (!ctxStopped() || !raw) {
         try {
-          if (!recDest) recDest = sfxCtx.createMediaStreamDestination();
-          if (micStream && !micNode) { micNode = sfxCtx.createMediaStreamSource(micStream); micNode.connect(recDest); }
+          if (!recDest) {
+            recDest = sfxCtx.createMediaStreamDestination();
+            recSting = sfxCtx.createGain(); recSting.gain.value = STING_REC_GAIN; recSting.connect(recDest);
+          }
+          if (micStream && !micNode) {
+            micNode = sfxCtx.createMediaStreamSource(micStream);
+            var lift = sfxCtx.createGain(), limiter = sfxCtx.createDynamicsCompressor();
+            lift.gain.value = MIC_REC_GAIN;
+            limiter.threshold.value = -6; limiter.knee.value = 6; limiter.ratio.value = 12;
+            limiter.attack.value = 0.003; limiter.release.value = 0.25;
+            micNode.connect(lift); lift.connect(limiter); limiter.connect(recDest);
+          }
           return recDest.stream.getAudioTracks()[0] || raw;
         } catch (e) {}
       }
