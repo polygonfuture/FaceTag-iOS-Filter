@@ -232,7 +232,7 @@
   <button id="start">Start</button>
   <div id="status"></div>
   <div id="perf" style="margin-top:6px;font-size:13px;color:#8c8">Detection speed: starts after Start</div>
-  <div id="caminfo" style="margin-top:6px;font-size:13px;color:#888">Version 26</div>
+  <div id="caminfo" style="margin-top:6px;font-size:13px;color:#888">Version 27</div>
 </div>
 
 <div id="clips" hidden>
@@ -5937,7 +5937,19 @@ return a / b;`,aie=`
 
   // -- microphone, mixed with the alert sounds --
   var micStream = null, micPromise = null, micPending = false, recDest = null, micNode = null;
+  function micTrack() { return micStream ? (micStream.getAudioTracks()[0] || null) : null; }
+  function micAlive() { var t = micTrack(); return !!t && t.readyState === "live"; }
+  // iOS ends the microphone track when the screen locks or the app goes to the background, and
+  // never restarts it. Drop the dead stream so the next ensureMic asks for a fresh one. It is
+  // noticed right before a clip (recStart) or on the Start and settings paths (ensureMic), so
+  // the new request is made when it is needed rather than in the background.
+  function dropMic(note) {
+    if (micNode) { try { micNode.disconnect(); } catch (e) {} micNode = null; }
+    micStream = null; micPromise = null;
+    if (note) recNote(note);
+  }
   function ensureMic() {
+    if (micStream && !micAlive()) dropMic(null);
     if (micStream) return Promise.resolve(micStream);
     if (micPromise) return micPromise;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.resolve(null);
@@ -5950,17 +5962,24 @@ return a / b;`,aie=`
       .catch(function (e) { micPromise = null; micPending = false; recNote("MIC OFF"); return null; });
     return micPromise;
   }
-  // One audio track for the recorder. With an AudioContext around, it is a mix: the mic (if
-  // allowed) plus the alert sounds, which playAlertSound also feeds into recDest. Without one, mic only.
+  // One audio track for the recorder. With alert sounds on and their AudioContext running, it is
+  // a mix: the mic (if allowed) plus the alert sounds, which playAlertSound also feeds into
+  // recDest. A context iOS has interrupted renders silence for as long as it stays that way, so
+  // a clip starting then takes the mic track directly when there is one: the room is kept and
+  // only the sting is lost. With no mic the mix is still the clip's only chance of any sound.
   function recAudioTrack() {
-    if (sfxCtx) {
-      try {
-        if (!recDest) recDest = sfxCtx.createMediaStreamDestination();
-        if (micStream && !micNode) { micNode = sfxCtx.createMediaStreamSource(micStream); micNode.connect(recDest); }
-        return recDest.stream.getAudioTracks()[0] || null;
-      } catch (e) {}
+    var raw = micAlive() ? micTrack() : null;
+    if (sfxCtx && alertSoundChk.checked) {
+      resumeSfx();
+      if (!ctxStopped() || !raw) {
+        try {
+          if (!recDest) recDest = sfxCtx.createMediaStreamDestination();
+          if (micStream && !micNode) { micNode = sfxCtx.createMediaStreamSource(micStream); micNode.connect(recDest); }
+          return recDest.stream.getAudioTracks()[0] || raw;
+        } catch (e) {}
+      }
     }
-    return micStream ? (micStream.getAudioTracks()[0] || null) : null;
+    return raw;
   }
   function requestPersist() {
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {}); } catch (e) {}
@@ -6035,8 +6054,12 @@ return a / b;`,aie=`
       return faceapi.nets.faceRecognitionNet.computeFaceDescriptor(faceAligned);
     });
   }
-  // Taken straight from the camera: unmirrored, full colour, no overlays.
+  // Taken straight from the camera: unmirrored, full colour, no overlays. A face narrower than
+  // FACE_MIN_PX in the camera frame (someone across the room) has too little detail for a
+  // fingerprint that matches anything; the clip then follows its visit instead.
+  var FACE_MIN_PX = 60;
   function describeTrack(t) {
+    if (Math.max(t.tw, t.th) < FACE_MIN_PX) return Promise.resolve(null);
     var r = boxAround(t, 0.25);
     if (!r) return Promise.resolve(null);
     var k = FACE_CROP / Math.max(r.w, r.h);
@@ -6051,6 +6074,7 @@ return a / b;`,aie=`
     if (!sess || faceBusy) return;
     if (!faceNetsReady) { loadFaceNets(); return; }
     faceBusy = true;
+    sess.faceGen = faceGen;   // Forget face data meanwhile makes these samples stale
     function sample() {
       if (performance.now() - t.seen > 300) return Promise.resolve();   // not in view this moment
       return describeTrack(t).then(function (d) {
@@ -6058,7 +6082,7 @@ return a / b;`,aie=`
         (sess.faces = sess.faces || []).push(d);
       });
     }
-    var work = sample()
+    var work = Promise.resolve().then(sample)
       .then(function () { return new Promise(function (r) { setTimeout(r, 2000); }); })
       .then(sample)
       .catch(function () {})
@@ -6213,13 +6237,17 @@ return a / b;`,aie=`
     if (recActive || !running || clipsOpen) return false;
     // A recorder's tracks are fixed when it starts, so wait for the mic prompt to be answered.
     if (micPending) return false;
+    // A mic that died since the last clip: ask again first. The next tick (auto) or tap (manual)
+    // starts the clip once the new one is in.
+    if (micStream && !micAlive()) { dropMic("MIC LOST"); ensureMic(); return false; }
     var mime = recMime();
     if (mime === null) { recNote("NO RECORDER"); return false; }
     recSize(canvas.clientWidth || 1, canvas.clientHeight || 1);
     var stream;
     try { stream = recCanvas.captureStream(24); } catch (e) { recNote("NO CAPTURE"); return false; }
     var a = recAudioTrack();
-    if (a) { try { stream.addTrack(a); } catch (e) {} }
+    if (a) { try { stream.addTrack(a); } catch (e) { a = null; } }
+    if (!a && micStream) recNote("NO AUDIO");
     var opts = { videoBitsPerSecond: 2500000, audioBitsPerSecond: 96000 };
     if (mime) opts.mimeType = mime;
     try { recorder = new MediaRecorder(stream, opts); }
@@ -6261,7 +6289,9 @@ return a / b;`,aie=`
       })
       .then(function (id) {
         var f = sess.faces;
-        if (!f || !f.length) return;
+        // Nothing is written once Forget face data ran while this clip was open, even if the
+        // setting has been turned back on since.
+        if (!f || !f.length || !faceChk.checked || sess.faceGen !== faceGen) return;
         // Average the two samples only if they are the same person: the tracker can hand a box
         // from one face to another when people cross, and a blend of two people matches neither.
         // Otherwise keep the first, taken as the alert fired, which is who the clip is about.
@@ -6383,6 +6413,7 @@ return a / b;`,aie=`
         tx.objectStore("clips").openCursor(null, "prev").onsuccess = function (ev) { var c = ev.target.result; if (c) { out.push(c.value); c.continue(); } };
         tx.oncomplete = function () { res(out); };
         tx.onerror = function () { rej(tx.error); };
+        tx.onabort = function () { rej(tx.error || new Error("aborted")); };
       });
     });
   }
@@ -6401,6 +6432,7 @@ return a / b;`,aie=`
         var tx = db.transaction(["clips", "blobs", "faces"], "readwrite");
         ids.forEach(function (id) { tx.objectStore("clips").delete(id); tx.objectStore("blobs").delete(id); tx.objectStore("faces").delete(id); });
         tx.oncomplete = res; tx.onerror = function () { rej(tx.error); };
+        tx.onabort = function () { rej(tx.error || new Error("aborted")); };
       });
     });
   }
@@ -6408,19 +6440,28 @@ return a / b;`,aie=`
   function facesAll() {
     return clipsDb().then(function (db) {
       return new Promise(function (res, rej) {
-        var out = {}, tx = db.transaction("faces", "readonly");
-        tx.objectStore("faces").openCursor().onsuccess = function (ev) { var c = ev.target.result; if (c) { out[c.value.id] = c.value.d; c.continue(); } };
+        var out = { d: {}, src: {} }, tx = db.transaction("faces", "readonly");
+        tx.objectStore("faces").openCursor().onsuccess = function (ev) {
+          var c = ev.target.result;
+          if (c) { out.d[c.value.id] = c.value.d; out.src[c.value.id] = c.value.src || "live"; c.continue(); }
+        };
         tx.oncomplete = function () { res(out); };
         tx.onerror = function () { rej(tx.error); };
+        tx.onabort = function () { rej(tx.error || new Error("aborted")); };
       });
     });
   }
+  // Written only if the clip is still there: a fingerprint finishing after its clip was deleted
+  // would otherwise leave a row for nothing.
   function facesPut(id, d, src) {
     return clipsDb().then(function (db) {
       return new Promise(function (res, rej) {
-        var tx = db.transaction("faces", "readwrite");
-        tx.objectStore("faces").put({ id: id, d: d, src: src });
+        var tx = db.transaction(["clips", "faces"], "readwrite");
+        tx.objectStore("clips").get(id).onsuccess = function (ev) {
+          if (ev.target.result) tx.objectStore("faces").put({ id: id, d: d, src: src });
+        };
         tx.oncomplete = res; tx.onerror = function () { rej(tx.error); };
+        tx.onabort = function () { rej(tx.error || new Error("aborted")); };
       });
     });
   }
@@ -6430,6 +6471,7 @@ return a / b;`,aie=`
         var tx = db.transaction("faces", "readwrite");
         tx.objectStore("faces").clear();
         tx.oncomplete = res; tx.onerror = function () { rej(tx.error); };
+        tx.onabort = function () { rej(tx.error || new Error("aborted")); };
       });
     });
   }
@@ -6444,12 +6486,13 @@ return a / b;`,aie=`
           g.onsuccess = function () { var m = g.result; if (!m) return; change(m); st.put(m); };
         });
         tx.oncomplete = res; tx.onerror = function () { rej(tx.error); };
+        tx.onabort = function () { rej(tx.error || new Error("aborted")); };
       });
     });
   }
   // nameSet marks a name typed (or cleared) by hand, which a group's name never overrides.
-  function clipsSetName(ids, name, auto) {
-    return clipsPatch(ids, function (m) { if (name) m.name = name; else delete m.name; if (!auto) m.nameSet = true; });
+  function clipsSetName(ids, name) {
+    return clipsPatch(ids, function (m) { if (name) m.name = name; else delete m.name; m.nameSet = true; });
   }
   function fmtBytes(n) { return n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? Math.round(n / 1e6) + " MB" : Math.round(n / 1e3) + " KB"; }
   function fmtTime(ms) { var d = new Date(ms); return pad2(d.getHours()) + ":" + pad2(d.getMinutes()); }
@@ -6528,13 +6571,16 @@ return a / b;`,aie=`
   function visitKey(c) { return c.visit ? "v" + c.visit : "c" + c.id; }
   // -- grouping by face, across every clip --
   // faceById holds the fingerprints loaded from the "faces" store (see faceForClip); nothing else
-  // reads them. Each clip, oldest first, joins the group whose average fingerprint is closest, if
-  // within FACE_MATCH, and then groups whose averages ended up that close are merged, so the
-  // order clips were recorded in does not split anyone. A clip without a fingerprint of its own
-  // follows its visit-mates; one with neither, or taken out with Not them (face -1), is Unsorted.
+  // reads them. Each clip with a live fingerprint, oldest first, joins the group whose average
+  // fingerprint is closest, if within FACE_MATCH, and then groups whose averages ended up that
+  // close are merged, so the order clips were recorded in does not split anyone. Fingerprints
+  // taken from a clip's small grey face picture (faceSrc "picture", see backfillFaces) are
+  // blurrier: they may join a group but never start or merge one, and never move its average.
+  // A clip without a fingerprint of its own follows its visit-mates; one with neither, or taken
+  // out with Not them (face -1), is Unsorted.
   // face-api suggests 0.6 for "same person"; 0.55 leans a little towards splitting someone in two
   // (fixed by naming both groups the same) over mixing two people up.
-  var faceById = {}, clipGroup = {}, FACE_MATCH = 0.55;
+  var faceById = {}, faceSrc = {}, clipGroup = {}, FACE_MATCH = 0.55;
   function meanDist(s1, n1, s2, n2) {
     var t = 0;
     for (var i = 0; i < s1.length; i++) { var x = s1[i] / n1 - s2[i] / n2; t += x * x; }
@@ -6543,7 +6589,8 @@ return a / b;`,aie=`
   function clusterFaces() {
     var groups = [], visitGroup = {};
     clipGroup = {};
-    clipRows.filter(function (c) { return faceById[c.id] && c.face !== -1; })
+    var withFace = clipRows.filter(function (c) { return faceById[c.id] && c.face !== -1; });
+    withFace.filter(function (c) { return faceSrc[c.id] !== "picture"; })
       .sort(function (a, b) { return a.at - b.at; })
       .forEach(function (c) {
         var d = faceById[c.id], best = null, bd = FACE_MATCH;
@@ -6566,12 +6613,21 @@ return a / b;`,aie=`
     }
     groups.forEach(function (g) {
       // Keyed by the group's first clip, so a group keeps its key as new clips join it.
-      var key = "f" + Math.min.apply(null, g.clips.map(function (c) { return c.id; }));
-      g.clips.forEach(function (c) { clipGroup[c.id] = key; if (c.visit && !visitGroup[c.visit]) visitGroup[c.visit] = key; });
+      g.key = "f" + Math.min.apply(null, g.clips.map(function (c) { return c.id; }));
+    });
+    withFace.filter(function (c) { return faceSrc[c.id] === "picture"; }).forEach(function (c) {
+      var d = faceById[c.id], best = null, bd = FACE_MATCH;
+      groups.forEach(function (g) { var e = meanDist(d, 1, g.sum, g.n); if (e < bd) { bd = e; best = g; } });
+      if (best) best.clips.push(c);
+    });
+    groups.forEach(function (g) {
+      g.clips.forEach(function (c) { clipGroup[c.id] = g.key; if (c.visit && !visitGroup[c.visit]) visitGroup[c.visit] = g.key; });
     });
     clipRows.forEach(function (c) { if (!clipGroup[c.id]) clipGroup[c.id] = (c.face !== -1 && c.visit && visitGroup[c.visit]) || "u"; });
-    // A group with one name takes its other clips under that name too, as Photos does with a
-    // named person; a clip whose name was typed or cleared by hand is left alone.
+    // A group with one name shows its other clips under that name too, as Photos does with a
+    // named person; a clip whose name was typed or cleared by hand is left alone. The copied
+    // name is not saved: it is worked out again each time, so a clip that later moves to
+    // another group takes that group's name, and Not them clears it.
     groupBy(clipRows, groupKey).forEach(function (g) {
       if (g.key === "u") return;
       var names = {}, name = "", take = [];
@@ -6581,7 +6637,6 @@ return a / b;`,aie=`
       });
       if (!name || Object.keys(names).length !== 1 || !take.length) return;
       take.forEach(function (c) { c.name = name; });
-      clipsSetName(take.map(function (c) { return c.id; }), name, true).catch(function () {});
     });
   }
   function groupKey(c) { return clipGroup[c.id] || "u"; }
@@ -6732,7 +6787,7 @@ return a / b;`,aie=`
 
   function renderClips() {
     Promise.all([clipsList(), facesAll()]).then(function (r) {
-      clipRows = r[0]; faceById = r[1];
+      clipRows = r[0]; faceById = r[1].d; faceSrc = r[1].src;
       clusterFaces();
       refreshClipsSummary();
       refreshNameList();
@@ -6788,7 +6843,9 @@ return a / b;`,aie=`
 
   // Clips from Versions 22 and 23 have no stored fingerprint, but they do have the small face
   // picture: fingerprint those once, here, so they join the groups too.
-  var backfillTried = {}, backfillLeft = 0;
+  // faceGen goes up when the stored face data is wiped, so a backfill still in flight writes
+  // nothing from before that point.
+  var backfillTried = {}, backfillLeft = 0, faceGen = 0;
   function backfillText() { return backfillLeft ? "Sorting " + plural(backfillLeft, "older clip", "older clips") + " by face… " : ""; }
   function backfillFaces() {
     if (backfillLeft || !faceChk.checked) return;
@@ -6797,14 +6854,17 @@ return a / b;`,aie=`
     backfillLeft = todo.length;
     var prog = groupList.querySelector(".prog");
     if (prog) prog.textContent = backfillText();
+    var gen = faceGen;
     loadFaceNets().then(function () {
       if (!faceNetsReady) return;
       return todo.reduce(function (p, c) {
         return p.then(function () {
+          // Stop, leaving the rest untried, if Clips was closed or the face data wiped meanwhile.
+          // A clip deleted meanwhile is harmless: facesPut skips a clip that is gone.
+          if (!clipsOpen || gen !== faceGen) return;
           backfillTried[c.id] = 1;
-          if (!clipsOpen) return;
           return pictureFingerprint(c.faceThumb)
-            .then(function (d) { if (d) { faceById[c.id] = d; return facesPut(c.id, d, "picture"); } })
+            .then(function (d) { if (d && gen === faceGen) { faceById[c.id] = d; faceSrc[c.id] = "picture"; return facesPut(c.id, d, "picture"); } })
             .catch(function () {})
             .then(function () { backfillLeft--; var p2 = groupList.querySelector(".prog"); if (p2) p2.textContent = backfillText(); });
         });
@@ -6836,11 +6896,14 @@ return a / b;`,aie=`
   }
   function forgetFaces() {
     if (!confirm("Forget the face data for every clip? Clips and names stay, groups go back to Unsorted, and Group clips by similar faces is turned off.")) return;
-    facesClear().then(function () {
-      faceChk.checked = false;
-      faceChk.dispatchEvent(new Event("change"));
-      renderClips();
-    });
+    // Off first, and faceGen up, in the same turn as the tap: a clip finishing while the wipe runs
+    // checks both, and a backfill step in flight checks faceGen, so neither writes anything.
+    // The tried set is reset so turning the setting back on later sorts the clips again.
+    faceChk.checked = false;
+    faceChk.dispatchEvent(new Event("change"));
+    faceGen++;
+    backfillTried = {};
+    facesClear().then(renderClips, renderClips);
   }
   function renderNames(atLeast) {
     clearEl(groupList);
