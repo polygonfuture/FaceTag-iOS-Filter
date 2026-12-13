@@ -232,7 +232,7 @@
   <button id="start">Start</button>
   <div id="status"></div>
   <div id="perf" style="margin-top:6px;font-size:13px;color:#8c8">Detection speed: starts after Start</div>
-  <div id="caminfo" style="margin-top:6px;font-size:13px;color:#888">Version 31</div>
+  <div id="caminfo" style="margin-top:6px;font-size:13px;color:#888">Version 32</div>
 </div>
 
 <div id="clips" hidden>
@@ -5676,7 +5676,7 @@ return a / b;`,aie=`
   var suspectCount = 0;
 
   // Approved alert texts. Shuffle-bag so all appear before any repeats.
-  var ALERTS = ["MATCH SHARED W/ HOA", "HOME DEPOT NOTIFIED", "LANDLORD NOTIFIED", "CREDIT SCORE REDUCED", "REASON FIELD: \"IDK\"", "UNITS DISPATCHED", "SENT TO GROUP CHAT", "LIVESTREAM: PUBLIC", "POSTED TO STORY", "AURA POINTS DEDUCTED", "FIT RUN THRU DATABASE", "AFTER-PARTY LOCATION SHARED", "DANCE MOVES ARCHIVED", "TOUCH GRASS ORDER ISSUED", "VIBE POLICE NOTIFIED"];
+  var ALERTS = ["MATCH SHARED W/ HOA", "HOME DEPOT NOTIFIED", "LANDLORD NOTIFIED", "CREDIT SCORE REDUCED", "REASON FIELD: \"IDK\"", "UNITS DISPATCHED", "SENT TO GROUP CHAT", "LIVESTREAM: PUBLIC", "POSTED TO STORY", "AURA POINTS DEDUCTED", "FIT RUN THRU DATABASE", "AFTER-PARTY LOCATION SHARED", "DANCE MOVES ARCHIVED", "TOUCH GRASS ORDER ISSUED", "VIBE POLICE NOTIFIED", "MILLENNIAL PAUSE DETECTED", "SIDE PART DETECTED", "RIZZ AUDIT FAILED", "NPC STATUS CONFIRMED", "ICK LOGGED", "CRASH OUT PREDICTED", "CLANKER REMARK LOGGED", "SCREENSHOTTED", "YAP COUNT EXCEEDED", "6-7 (NO FURTHER DETAIL)", "CHAT, IS THIS REAL?", "FORWARDED TO YOUR EX", "MAIN CHARACTER REVOKED"];
   var alertBag = [], lastAlertText = null;
   function nextAlert() {
     if (!alertBag.length) {
