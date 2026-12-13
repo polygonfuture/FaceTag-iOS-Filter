@@ -232,7 +232,7 @@
   <button id="start">Start</button>
   <div id="status"></div>
   <div id="perf" style="margin-top:6px;font-size:13px;color:#8c8">Detection speed: starts after Start</div>
-  <div id="caminfo" style="margin-top:6px;font-size:13px;color:#888">Version 35</div>
+  <div id="caminfo" style="margin-top:6px;font-size:13px;color:#888">Version 36</div>
 </div>
 
 <div id="clips" hidden>
@@ -5937,12 +5937,27 @@ return a / b;`,aie=`
   }
 
   // -- microphone, mixed with the alert sounds --
-  var micStream = null, micPromise = null, micPending = false, recDest = null, recSting = null, micNode = null;
+  var micStream = null, micPromise = null, micPending = false, recDest = null, recMix = null, recSting = null, micNode = null;
   // Levels inside the clip. The mic runs with automatic gain off (see ensureMic), so the room
-  // comes in quiet next to the normalised alert sounds; it is lifted about 10 dB, through a
-  // limiter so a shout or a nearby laugh does not clip, and the sting is fed in a little below
-  // the level it plays from the speaker. Tune these two on the device.
-  var MIC_REC_GAIN = 3.2, STING_REC_GAIN = 0.6;
+  // comes in quiet next to the normalised alert sounds. It is lifted MIC_REC_GAIN (4 is +12 dB)
+  // and the sting is fed in at STING_REC_GAIN, so the sting sits clearly on top of the room
+  // while the room stays audible. Both go through one bus, then a limiter, then a hard ceiling
+  // (REC_CEILING, 0.85 is -1.4 dBFS) that no sample can pass, so nothing in the file ever clips.
+  var MIC_REC_GAIN = 4, STING_REC_GAIN = 1, REC_CEILING = 0.85;
+  function recMixChain() {
+    recDest = sfxCtx.createMediaStreamDestination();
+    recMix = sfxCtx.createGain();
+    var limiter = sfxCtx.createDynamicsCompressor();
+    limiter.threshold.value = -12; limiter.knee.value = 3; limiter.ratio.value = 20;
+    limiter.attack.value = 0.002; limiter.release.value = 0.15;
+    // A soft ceiling: tanh scaled so full-scale input lands exactly on REC_CEILING, and the
+    // node clamps anything beyond full scale before the curve, so the output cannot exceed it.
+    var ceiling = sfxCtx.createWaveShaper(), curve = new Float32Array(2049), k = 1.5;
+    for (var i = 0; i < curve.length; i++) { var x = (i / 2048) * 2 - 1; curve[i] = REC_CEILING * Math.tanh(k * x) / Math.tanh(k); }
+    ceiling.curve = curve; ceiling.oversample = "2x";
+    recMix.connect(limiter); limiter.connect(ceiling); ceiling.connect(recDest);
+    recSting = sfxCtx.createGain(); recSting.gain.value = STING_REC_GAIN; recSting.connect(recMix);
+  }
   function micTrack() { return micStream ? (micStream.getAudioTracks()[0] || null) : null; }
   function micAlive() { var t = micTrack(); return !!t && t.readyState === "live"; }
   // iOS ends the microphone track when the screen locks or the app goes to the background, and
@@ -5979,17 +5994,11 @@ return a / b;`,aie=`
       resumeSfx();
       if (!ctxStopped() || !raw) {
         try {
-          if (!recDest) {
-            recDest = sfxCtx.createMediaStreamDestination();
-            recSting = sfxCtx.createGain(); recSting.gain.value = STING_REC_GAIN; recSting.connect(recDest);
-          }
+          if (!recDest) recMixChain();
           if (micStream && !micNode) {
             micNode = sfxCtx.createMediaStreamSource(micStream);
-            var lift = sfxCtx.createGain(), limiter = sfxCtx.createDynamicsCompressor();
-            lift.gain.value = MIC_REC_GAIN;
-            limiter.threshold.value = -6; limiter.knee.value = 6; limiter.ratio.value = 12;
-            limiter.attack.value = 0.003; limiter.release.value = 0.25;
-            micNode.connect(lift); lift.connect(limiter); limiter.connect(recDest);
+            var lift = sfxCtx.createGain(); lift.gain.value = MIC_REC_GAIN;
+            micNode.connect(lift); lift.connect(recMix);
           }
           return recDest.stream.getAudioTracks()[0] || raw;
         } catch (e) {}
