@@ -89,7 +89,7 @@ Alerts are consequences, in the voice of a system that shares what it saw. Limit
 Alert bench: SCREENSHOTTED, POSTED TO STORY, CLANKER REMARK LOGGED, CRASH OUT PREDICTED, RIZZ AUDIT FAILED, NPC STATUS CONFIRMED, ICK LOGGED, 6-7 (NO FURTHER DETAIL), TOUCH GRASS ORDER ISSUED, MAIN CHARACTER REVOKED, YAP COUNT EXCEEDED.
 
 ## 6. Steps once agreed
-1. Edit the 12 TAGS entries and 4 ALERTS entries in Index.html, renaming groups as above.
+1. Edit the 12 TAGS entries and 4 ALERTS entries in index.html, renaming groups as above.
 2. Fix the two comments that cite tags.md (not in the repo).
 3. Bump the version to 28.
 4. Run tests/audio-faces.test.js; check the longest strings (PLATE: 67-OHIO, SENT TO THE GROUP CHAT) in a browser at iPad width.

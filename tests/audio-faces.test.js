@@ -45,12 +45,12 @@ function serve() {
   return new Promise(function (res) {
     var srv = http.createServer(function (req, rsp) {
       var p = decodeURIComponent(req.url.split("?")[0]);
-      if (p === "/") p = "/Index.html";
+      if (p === "/") p = "/index.html";
       var file = path.join(ROOT, p);
       if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { rsp.writeHead(404); return rsp.end(); }
       var ext = path.extname(file).toLowerCase();
       rsp.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream", "Cache-Control": "no-store" });
-      if (p === "/Index.html") {
+      if (p === "/index.html") {
         var html = fs.readFileSync(file, "utf8").replace("<head>", "<head>" + HARNESS);
         return rsp.end(html);
       }
@@ -164,7 +164,7 @@ function check(name, ok, detail) {
 
 async function main() {
   var srv = await serve();
-  var chrome = launchChrome("http://127.0.0.1:" + PORT + "/Index.html");
+  var chrome = launchChrome("http://127.0.0.1:" + PORT + "/index.html");
   try {
     var ev = await cdpConnect();
     await waitFor(ev, `!!document.getElementById("start")`, "the page");
