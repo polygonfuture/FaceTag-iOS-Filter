@@ -232,7 +232,7 @@
   <button id="start">Start</button>
   <div id="status"></div>
   <div id="perf" style="margin-top:6px;font-size:13px;color:#8c8">Detection speed: starts after Start</div>
-  <div id="caminfo" style="margin-top:6px;font-size:13px;color:#888">Version 36</div>
+  <div id="caminfo" style="margin-top:6px;font-size:13px;color:#888">Version 37</div>
 </div>
 
 <div id="clips" hidden>
@@ -5941,21 +5941,18 @@ return a / b;`,aie=`
   // Levels inside the clip. The mic runs with automatic gain off (see ensureMic), so the room
   // comes in quiet next to the normalised alert sounds. It is lifted MIC_REC_GAIN (4 is +12 dB)
   // and the sting is fed in at STING_REC_GAIN, so the sting sits clearly on top of the room
-  // while the room stays audible. Both go through one bus, then a limiter, then a hard ceiling
-  // (REC_CEILING, 0.85 is -1.4 dBFS) that no sample can pass, so nothing in the file ever clips.
+  // while the room stays audible. Both meet on one bus that ends in a soft ceiling: a tanh curve
+  // scaled so full scale lands on REC_CEILING (0.85 is -1.4 dBFS). The node clamps its input to
+  // full scale before the curve, so no sample in the file can ever exceed the ceiling. Three
+  // nodes in all; the cost is nothing next to the face detector.
   var MIC_REC_GAIN = 4, STING_REC_GAIN = 1, REC_CEILING = 0.85;
   function recMixChain() {
     recDest = sfxCtx.createMediaStreamDestination();
-    recMix = sfxCtx.createGain();
-    var limiter = sfxCtx.createDynamicsCompressor();
-    limiter.threshold.value = -12; limiter.knee.value = 3; limiter.ratio.value = 20;
-    limiter.attack.value = 0.002; limiter.release.value = 0.15;
-    // A soft ceiling: tanh scaled so full-scale input lands exactly on REC_CEILING, and the
-    // node clamps anything beyond full scale before the curve, so the output cannot exceed it.
-    var ceiling = sfxCtx.createWaveShaper(), curve = new Float32Array(2049), k = 1.5;
+    recMix = sfxCtx.createWaveShaper();
+    var curve = new Float32Array(2049), k = 1.5;
     for (var i = 0; i < curve.length; i++) { var x = (i / 2048) * 2 - 1; curve[i] = REC_CEILING * Math.tanh(k * x) / Math.tanh(k); }
-    ceiling.curve = curve; ceiling.oversample = "2x";
-    recMix.connect(limiter); limiter.connect(ceiling); ceiling.connect(recDest);
+    recMix.curve = curve;
+    recMix.connect(recDest);
     recSting = sfxCtx.createGain(); recSting.gain.value = STING_REC_GAIN; recSting.connect(recMix);
   }
   function micTrack() { return micStream ? (micStream.getAudioTracks()[0] || null) : null; }
