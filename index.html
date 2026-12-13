@@ -232,7 +232,7 @@
   <button id="start">Start</button>
   <div id="status"></div>
   <div id="perf" style="margin-top:6px;font-size:13px;color:#8c8">Detection speed: starts after Start</div>
-  <div id="caminfo" style="margin-top:6px;font-size:13px;color:#888">Version 37</div>
+  <div id="caminfo" style="margin-top:6px;font-size:13px;color:#888">Version 38</div>
 </div>
 
 <div id="clips" hidden>
@@ -5939,13 +5939,13 @@ return a / b;`,aie=`
   // -- microphone, mixed with the alert sounds --
   var micStream = null, micPromise = null, micPending = false, recDest = null, recMix = null, recSting = null, micNode = null;
   // Levels inside the clip. The mic runs with automatic gain off (see ensureMic), so the room
-  // comes in quiet next to the normalised alert sounds. It is lifted MIC_REC_GAIN (4 is +12 dB)
+  // comes in quiet next to the normalised alert sounds. It is lifted MIC_REC_GAIN (8 is +18 dB)
   // and the sting is fed in at STING_REC_GAIN, so the sting sits clearly on top of the room
   // while the room stays audible. Both meet on one bus that ends in a soft ceiling: a tanh curve
   // scaled so full scale lands on REC_CEILING (0.85 is -1.4 dBFS). The node clamps its input to
   // full scale before the curve, so no sample in the file can ever exceed the ceiling. Three
   // nodes in all; the cost is nothing next to the face detector.
-  var MIC_REC_GAIN = 4, STING_REC_GAIN = 1, REC_CEILING = 0.85;
+  var MIC_REC_GAIN = 8, STING_REC_GAIN = 1, REC_CEILING = 0.85;
   function recMixChain() {
     recDest = sfxCtx.createMediaStreamDestination();
     recMix = sfxCtx.createWaveShaper();
